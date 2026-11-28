@@ -48,18 +48,25 @@ export function inviteEmail({ inviter, team, link, email, expiresAt }) {
   const until = new Date(expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const subject = `${plain(inviter)} invited you to the team “${plain(team)}”`;
   const text = `${plain(inviter)} invited you to join the team “${plain(team)}” on Daily Workspace.\n\n`
-    + `Open this link to join:\n${link}\n\n`
-    + `Sign in, or create an account, with this email address: ${email}. The invite works once and expires on ${until}.\n`
+    + `Review invitation:\n${link}\n\n`
+    + `Sign in, or create an account, with this email address: ${email}. Verify your email if prompted, then accept or decline the invitation. It expires on ${until}.\n`
     + `If you didn't expect this, ignore this email.`;
-  const html = `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:15px;line-height:1.5;color:#1b1f1d;max-width:520px">
-<p><strong>${esc(plain(inviter))}</strong> invited you to join the team <strong>“${esc(plain(team))}”</strong> on Daily Workspace.</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#1f7a4d;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Join the team</a></p>
-<p style="color:#555">Sign in, or create an account, with this email address: <strong>${esc(email)}</strong>. The invite works once and expires on ${esc(until)}.</p>
-<p style="color:#888;font-size:13px">If the button doesn't work, copy this link: ${esc(link)}<br>If you didn't expect this, ignore this email.</p></div>`;
+  const html = `<div style="background:#eef6f1;padding:20px 12px;font-family:system-ui,Arial,sans-serif;color:#173127;line-height:1.5">
+<div style="max-width:520px;margin:auto;background:#fff;border-radius:12px;overflow:hidden">
+<div style="background:#145638;color:#fff;padding:14px 24px;font-weight:700">Daily Workspace</div>
+<div style="padding:24px">
+<h1 style="font-size:25px;margin:0 0 12px">Join ${esc(plain(team))}</h1>
+<p><strong>${esc(plain(inviter))}</strong> invited you to this team.</p>
+<p><strong>Expires ${esc(until)} (UTC)</strong></p>
+<p style="margin:24px 0"><a href="${esc(link)}" style="display:inline-block;background:#17643f;color:#fff;padding:13px 20px;border-radius:8px;text-decoration:none;font-weight:700">Review invitation</a></p>
+<p>Use <strong style="overflow-wrap:anywhere">${esc(email)}</strong> to sign in or create an account. Verify your email if prompted, then accept or decline the invitation.</p>
+<p style="font-size:13px;overflow-wrap:anywhere;word-break:break-word">If the button doesn’t work, open <a href="${esc(link)}" style="color:#145638">${esc(link)}</a>.</p>
+<p style="font-size:13px">If you didn’t expect this invitation, you can ignore this email.</p>
+</div></div></div>`;
   return { subject, text, html };
 }
 
-async function sendEmail(cfg, msg, fetchImpl) {
+export async function sendEmail(cfg, msg, fetchImpl) {
   if (cfg.outbox) {
     const fs = await import('node:fs');
     fs.appendFileSync(cfg.outbox, JSON.stringify({ at: new Date().toISOString(), ...msg }) + '\n');
@@ -70,7 +77,7 @@ async function sendEmail(cfg, msg, fetchImpl) {
     res = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
       signal: AbortSignal.timeout(7000),
-      headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', ...(msg.idempotencyKey ? { 'Idempotency-Key': msg.idempotencyKey } : {}) },
       body: JSON.stringify({ from: cfg.from, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text }),
     });
   } catch {
@@ -131,7 +138,7 @@ export async function handleInvite({ method, headers, body }, env, fetchImpl = g
   }
 
   const saved = { saved: true, expires_at: inv.expires_at };
-  const link = origin ? `${origin}/#/invite/${inv.token}` : null;
+  const link = origin ? `${origin}/invite/${inv.token}` : null;
   if (!cfg.ok || !origin) {
     return { status: 200, body: { ...saved, emailed: false, code: 'email_not_configured', missing: cfg.ok ? ['APP_URL'] : cfg.missing, invite_url: link, message: MISSING_EMAIL_MESSAGE } };
   }

@@ -341,7 +341,19 @@ Vercel → project **daily-workspace** → Settings → Environment Variables, e
 Redeploy after changing them. Without `INVITE_EMAIL_LIVE=true`, nobody outside the allowlist gets an
 email. Whenever an email isn't sent (test mode, no key, Resend refused or unreachable) the owner sees
 why, the invitation is still saved in the app, and **Copy invite link** gives them the link to send
-themselves. Task and remark notifications stay in the app; there is no email digest.
+themselves. Invitation links open **Review invitation** and require an explicit decision from the
+verified recipient. Older hash-based links remain supported.
+
+### Daily email summaries
+
+Apply the invitation review, team notifications and daily summary migrations before deploying the build.
+Vercel schedules `/api/daily-summary` daily during the 09:00 UTC hour. For Production, set
+`CRON_SECRET` to a random server-only secret, `SUPABASE_SERVICE_ROLE_KEY` to the project's server-only
+JWT service-role key and `DAILY_EMAIL_SUMMARY_LIVE=true`. The function also needs the existing
+`RESEND_API_KEY` and `SUPABASE_URL`. Redeploy to activate sending. Users opt in under
+**Settings → Notifications → Daily email summary**. Individual task and remark emails are disabled.
+The database reserves one send per recipient per UTC day before calling Resend. An ambiguous delivery
+failure does not result in another email attempt for that recipient that day.
 
 ### Local test
 `INVITE_TEST_OUTBOX=/tmp/outbox.jsonl APP_URL=http://localhost:4323 SUPABASE_URL=http://localhost:54321 SUPABASE_PUBLISHABLE_KEY=sb_publishable_test node scripts/preview.js dist-test 4323`

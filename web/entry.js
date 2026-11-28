@@ -19,7 +19,13 @@ const PENDING_INVITE = 'dash.pendingInvite';
 const inviteInHash = () => (/^#\/invite\/([A-Za-z0-9_-]{20,200})$/.exec(window.location.hash) || [])[1];
 function rememberInvite() {
   const t = inviteInHash();
-  try { if (t) window.localStorage.setItem(PENDING_INVITE, t); return t || window.localStorage.getItem(PENDING_INVITE); } catch { return t; }
+  try {
+    if (t) {
+      sessionStorage.setItem(PENDING_INVITE, t);
+      localStorage.setItem(PENDING_INVITE, t);
+    }
+    return t || sessionStorage.getItem(PENDING_INVITE) || localStorage.getItem(PENDING_INVITE);
+  } catch { return t; }
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,17 +36,17 @@ function signInScreen(auth, error) {
   root.innerHTML = `
     <main class="signin">
       <div class="signin-card card">
-        <div class="brand signin-brand"><i>✓</i><span>Dashboard</span></div>
-        <h1>Daily Workspace</h1>
+        <div class="brand signin-brand"><i>✓</i><span>Daily Workspace</span></div>
+        <h1>${invite ? 'Review invitation' : 'Daily Workspace'}</h1>
         ${invite ? `<p class="notice blue" role="note"><strong>You’ve been invited to join a team.</strong> Sign in, or create an account, with the email address the invite was sent to.</p>` : ''}
-        <p class="muted">Sign in to your workspace or create an account.</p>
+        ${invite ? '' : '<p class="muted">Sign in to your workspace or create an account.</p>'}
         <p id="signin-error" class="notice" role="alert" ${error ? '' : 'hidden'}>${esc(error || '')}</p>
         ${test
           ? `<p class="notice"><strong>Test build</strong> — fake identity provider for automated tests. Never deployed.</p>
              <form id="test-login" class="row wrap"><input id="test-user" type="text" placeholder="test account name" aria-label="Test account" required style="flex:1" />
              <button class="btn primary">Sign in (test)</button></form>`
           : auth ? `<div class="row wrap"><button id="login" class="btn primary lg">Sign in</button>
-             <button id="signup" class="btn lg">Create an account</button></div>`
+             <button id="signup" class="btn lg">Create account</button></div>`
             : `<button id="retry-login" class="btn primary lg">Try again</button>`}
       </div>
     </main>`;
@@ -50,7 +56,7 @@ function signInScreen(auth, error) {
     const notice = document.getElementById('signin-error');
     notice.hidden = true;
     try {
-      await auth.login({ signup, hash: invite ? '#/invite/' + invite : window.location.hash });
+      await auth.login({ signup, prompt: invite && !signup ? 'login' : undefined, hash: invite ? '#/invite/' + invite : window.location.hash });
     } catch (e) {
       notice.textContent = e.message || 'Sign-in could not start. Try again.';
       notice.hidden = false;
@@ -67,13 +73,19 @@ function signInScreen(auth, error) {
 
 async function start() {
   root.innerHTML = '<main class="signin"><p class="muted">Loading…</p></main>';
-  rememberInvite();
+  const directInvite = /^\/invite\/([A-Za-z0-9_-]{20,200})\/?$/.exec(location.pathname);
+  if (directInvite) history.replaceState(null, '', '/#/invite/' + directInvite[1]);
+  addEventListener('hashchange', () => { if (inviteInHash()) rememberInvite(); });
+  const pendingInvite = rememberInvite();
+  if (pendingInvite && !location.hash) history.replaceState(null, '', location.pathname + location.search + '#/invite/' + pendingInvite);
   let auth;
   try {
     auth = await createAuth({ ...cfg, resume: !!window.localStorage.getItem(ACTIVE_USER_KEY) });
   } catch (e) {
     return signInScreen(null, 'Sign-in is unavailable: ' + (e.message || e));
   }
+  const resumedInvite = rememberInvite();
+  if (resumedInvite && !location.hash) history.replaceState(null, '', location.pathname + location.search + '#/invite/' + resumedInvite);
   let redirecting = false;
   const reauthenticate = async () => {
     if (redirecting || navigator.onLine === false) return;
@@ -87,7 +99,7 @@ async function start() {
 
   if (!auth.user) {
     signInScreen(auth, auth.error);
-    if (auth.sessionExpired) void reauthenticate();
+    if (auth.sessionExpired && !inviteInHash()) void reauthenticate();
     return;
   }
 
@@ -98,7 +110,7 @@ async function start() {
     const request = createRpc({ url: cfg.supabase.url, publishableKey: cfg.supabase.publishableKey, getToken: auth.getToken });
     rpc = async (name, args) => {
       try { return await request(name, args); }
-      catch (e) { if (e.auth) void reauthenticate(); throw e; }
+      catch (e) { if (e.auth && !inviteInHash()) void reauthenticate(); throw e; }
     };
     root.innerHTML = '<main class="signin"><p class="muted">Checking access…</p></main>';
     access = await checkAccess(rpc, auth);
@@ -161,8 +173,13 @@ async function start() {
     // Team invites: /api/invite saves the invitation and emails it when a provider is set up (api/_invite.mjs).
     sendInvite: rpc ? createInviteSender({ getToken: auth.getToken }) : null,
     // Sign in again and come back to this same page (used by "Sign in again" prompts).
-    signInAgain: () => auth.login({ hash: window.location.hash }),
-    clearPendingInvite: () => { try { window.localStorage.removeItem(PENDING_INVITE); } catch { /* none */ } },
+    signInAgain: () => auth.login({ hash: window.location.hash, prompt: inviteInHash() ? 'login' : undefined }),
+    clearPendingInvite: () => {
+      try {
+        sessionStorage.removeItem(PENDING_INVITE);
+        if (localStorage.getItem(PENDING_INVITE) === inviteInHash()) localStorage.removeItem(PENDING_INVITE);
+      } catch { /* storage unavailable */ }
+    },
     storageKind: sync ? 'cloud' : 'browser',
     sync: sync && sync.api,
     // Dashboard data saved in this browser before cloud sync (never modified or deleted by the app).
@@ -177,10 +194,6 @@ async function start() {
       await auth.logout();
     },
   };
-  // Back from sign-in / sign-up / switching accounts with an invite still open: show it.
-  let pending = null;
-  try { pending = window.localStorage.getItem(PENDING_INVITE); } catch { /* none */ }
-  if (rpc && pending && (!window.location.hash || inviteInHash())) window.location.hash = '#/invite/' + pending;
   root.innerHTML = ''; // remove the full-height "Loading…" placeholder, or it stays under the dashboard as empty scroll space
   mount(root);
 
@@ -245,6 +258,7 @@ function startAccessMonitor(rpc, auth, access, revoke) {
 // "Blocked", or an access-check error. Never shows any workspace data.
 function gateScreen(auth, a) {
   const blocked = !a.error && a.status === 'blocked';
+  const invite = !!inviteInHash();
   const title = blocked ? 'This account is blocked' : 'Can’t open the workspace';
   const text = blocked ? 'Access to this workspace has been turned off for your account. Contact the workspace owner if you think this is a mistake.'
     : esc(a.error || 'Your account could not be checked. Try again in a moment.');
@@ -252,12 +266,12 @@ function gateScreen(auth, a) {
     <main class="signin">
       <div class="signin-card card gate" role="${blocked ? 'alert' : 'status'}">
         <div class="brand signin-brand"><i>✓</i><span>Dashboard</span></div>
-        <h1>${title}</h1>
+        <h1>${invite ? 'Review invitation' : title}</h1>
         <p class="muted">${text}</p>
         <p class="gate-who"><strong>${esc(auth.user.name || auth.user.email || '')}</strong>${auth.user.email && auth.user.email !== auth.user.name ? `<br><span class="muted">${esc(auth.user.email)}</span>` : ''}</p>
         <div class="row wrap">
           ${blocked ? '' : '<button id="gate-retry" class="btn primary">Check again</button>'}
-          <button id="gate-out" class="btn">Sign out</button>
+          <button id="gate-out" class="btn">${invite ? 'Switch account' : 'Sign out'}</button>
         </div>
       </div>
     </main>`;

@@ -17,8 +17,9 @@ export const CLAIM_NS = 'https://daily-workspace/';
 const SHIM = `
 create role anon nologin;
 create role authenticated nologin;
+create role service_role nologin;
 create role app_owner nosuperuser nobypassrls createrole;
-grant anon, authenticated to app_owner;
+grant anon, authenticated, service_role to app_owner;
 grant create on database postgres to app_owner;
 alter schema public owner to app_owner;
 create schema auth authorization app_owner;
@@ -27,7 +28,7 @@ create function auth.jwt() returns jsonb language sql stable as $$
   select coalesce(nullif(current_setting('request.jwt.claim', true), ''), nullif(current_setting('request.jwt.claims', true), ''))::jsonb $$;
 grant usage on schema auth to anon, authenticated;
 grant execute on function auth.jwt() to anon, authenticated;
-grant usage on schema public to anon, authenticated;
+grant usage on schema public to anon, authenticated, service_role;
 alter default privileges in schema public grant all on tables to anon, authenticated;
 alter default privileges in schema public grant all on functions to anon, authenticated;
 alter default privileges in schema public grant all on sequences to anon, authenticated;

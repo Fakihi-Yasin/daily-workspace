@@ -3,20 +3,30 @@ import { Select, SuggestField, TimeField } from './controls.js';
 import { html, useState, useEffect, useRef, useResource, api, act, bus, toast, Icon, useTheme, THEMES, downloadJson, isBrowserStorage, isCloudStorage, BROWSER_NOTE, CLOUD_NOTE, Chip, Modal, EffectPicker, Empty, fmtDay, fmtShort, addDays,
   KIND_LABELS, KIND_PLURAL, KIND_COLOR, DAYS, DAY_NAMES, kindsFor, ActionsMenu } from './lib.js';
 import { PcTimeSettings, hasPcTime } from './pctime.js';
+import { rpc, useRpc } from './teamwork.js';
 import { useWorkspace } from './workspace.js';
 
-const TABS = [['assets', 'Accounts & sites'], ['routines', 'Routines'], ['categories', 'Categories'], ['general', 'General'], ['pctime', 'PC Work Time'], ['backup', 'Backup'], ['demo', 'Demo']];
+const TABS = [['assets', 'Accounts & sites'], ['routines', 'Routines'], ['categories', 'Categories'], ['general', 'General'], ['pctime', 'PC Work Time'], ['notifications', 'Notifications'], ['backup', 'Backup'], ['demo', 'Demo']];
 
 export function Settings() {
   // Accounts & sites only where this account uses them (Customize → Sites & social accounts);
   // PC Work Time only where it's granted. Localhost (no account) keeps every tab.
   const w = useWorkspace();
-  const tabs = TABS.filter(([k]) => (k !== 'assets' || !w || w.layout.sites) && (k !== 'pctime' || !window.__dash || hasPcTime()));
+  const tabs = TABS.filter(([k]) => (k !== 'assets' || !w || w.layout.sites) && (k !== 'pctime' || !window.__dash || hasPcTime()) && (k !== 'notifications' || !!window.__dash?.rpc));
+  const hashTab = () => new URLSearchParams(location.hash.split('?')[1] || '').get('tab');
   const [tab, setTab] = useState(() => {
-    const q = new URLSearchParams(location.hash.split('?')[1] || '').get('tab');
+    const q = hashTab();
     if (q && TABS.some(t => t[0] === q)) return q;
     try { return sessionStorage.getItem('settingsTab') || 'assets'; } catch { return 'assets'; }
   });
+  useEffect(() => {
+    const openTab = () => {
+      const key = hashTab();
+      if (TABS.some(t => t[0] === key)) setTab(key);
+    };
+    addEventListener('hashchange', openTab);
+    return () => removeEventListener('hashchange', openTab);
+  }, []);
   if (!tabs.some(t => t[0] === tab) && tabs.length && w) setTimeout(() => setTab(tabs.find(t => t[0] === 'categories') ? 'categories' : tabs[0][0]), 0);
   const { data } = useResource('/api/bootstrap');
   const pick = (k) => { setTab(k); sessionStorage.setItem('settingsTab', k); };
@@ -29,9 +39,27 @@ export function Settings() {
       : tab === 'categories' ? html`<${Categories} data=${data} />`
       : tab === 'general' ? html`<${General} data=${data} />`
       : tab === 'pctime' ? html`<${PcTimeSettings} />`
+      : tab === 'notifications' && window.__dash?.rpc ? html`<${NotificationSettings} />`
       : tab === 'backup' ? html`<${Backup} />`
       : html`<${Demo} />`}
   </div>`;
+}
+
+function NotificationSettings() {
+  const { data, error, reload } = useRpc('team_summary_preference', {}, { poll: 0 });
+  const [pending, setPending] = useState(null);
+  const save = async enabled => {
+    setPending(enabled);
+    try { await rpc('team_summary_preference', { p_enabled: enabled }); await reload(); }
+    catch (e) { toast({ msg: e.message, kind: 'error' }); }
+    finally { setPending(null); }
+  };
+  return html`<section class="card stack">
+    <label class="row"><input type="checkbox" checked=${pending ?? (data === true)} disabled=${data == null || pending != null}
+      onChange=${e => save(e.target.checked)} />Daily email summary</label>
+    <p class="muted">Get up to one email a day when you have relevant team updates or overdue tasks.</p>
+    ${error && html`<p role="alert">${error}</p>`}
+  </section>`;
 }
 
 // ---------- Assets ----------

@@ -7,7 +7,7 @@ import { Formation } from './formation.js';
 import { Challenges } from './challenges.js';
 import { Stats } from './stats.js';
 import { MiniTimer } from './focus.js';
-import { TeamWork, InvitePage, UnreadNavBadge, RemarkNotifications } from './teamwork.js';
+import { TeamWork, InvitePage, UnreadNavBadge, RemarkNotifications, TaskNotifications } from './teamwork.js';
 import { Profile } from './profile.js';
 import { useWorkspace, navItems, Onboarding, QuickAdd, Views } from './workspace.js';
 import { Users } from './users.js';
@@ -63,11 +63,13 @@ function App() {
   // The page you're on stays visible in the sidebar while you're on it, even if hidden there.
   if (known && !blocked && !(r[4] && r[4].hidden) && !navRoutes.includes(r)) navRoutes.splice(navRoutes.length - 1, 0, r);
   useEffect(() => { if (route !== 'today') document.title = `${r[1]} · Dashboard`; }, [route]);
+  if (route === 'invite' && !blocked) return html`<main class="signin"><${InvitePage} key=${path} sub=${rest.join('/')} /><${Toasts} /></main>`;
   return html`<div class="shell">
     <nav class="side" aria-label="Main navigation">
       <div class="brand"><i>✓</i><span>Dashboard</span></div>
       ${navRoutes.map(([key, label, icon]) => html`<a class=${'nav-link' + (key === r[0] ? ' on' : '')} href=${'#/' + key} aria-current=${key === r[0] ? 'page' : undefined} title=${label}>
         <${Icon} name=${icon} /><span>${label}</span>${key === 'teams' && html`<${UnreadNavBadge} />`}</a>`)}
+      ${hasTeams() && html`<${TaskNotifications} />`}
       ${hasTeams() && !(route === 'teams' && rest.length) && html`<${RemarkNotifications} />`}
       <div class="side-foot">
         <${MiniTimer} />

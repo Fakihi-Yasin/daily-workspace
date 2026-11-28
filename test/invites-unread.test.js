@@ -38,7 +38,7 @@ async function fakeFetch(url, init) {
 }
 const ENV = { RESEND_API_KEY: 're_test_key', INVITE_EMAIL_LIVE: 'true', INVITE_FROM_EMAIL: 'Dashboard <invites@example.test>', APP_URL: 'https://app.example.test', SUPABASE_URL: 'https://x.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_x' };
 const post = (as, body, env = ENV) => handleInvite({ method: 'POST', headers: { authorization: 'Bearer tok-' + as + '-0000000000' }, body: JSON.stringify(body) }, env, fakeFetch);
-const tokenFromMail = (mail) => /#\/invite\/([a-f0-9]{64})/.exec(mail.text)[1];
+const tokenFromMail = (mail) => /\/invite\/([a-f0-9]{64})/.exec(mail.text)[1];
 
 before(async () => {
   const m = await import('./support/supabase-pg.mjs');
@@ -66,7 +66,7 @@ test('no email provider: the invitation is saved, the answer says clearly that n
     assert.equal(r.status, 200);
     assert.deepEqual([r.body.saved, r.body.emailed, r.body.sent, r.body.code], [true, false, undefined, 'email_not_configured']);
     assert.match(r.body.message, /no email was sent/);
-    assert.match(r.body.invite_url, /#\/invite\/[a-f0-9]{64}$/);
+    assert.match(r.body.invite_url, /\/invite\/[a-f0-9]{64}$/);
     assert.deepEqual(r.body.missing, ['RESEND_API_KEY']);
   }
   assert.deepEqual(reg.body.message, unreg.body.message, 'nothing reveals which address has an account');
@@ -129,7 +129,7 @@ test('invite by email: the same answer for a registered and an unregistered addr
   assert.equal(sentMail.length, 2);
   assert.deepEqual(sentMail.map(x => x.to[0]), ['bianco@example.test', 'new.person@example.test']);
   assert.match(sentMail[0].subject, /OSM BEN invited you to the team “Launch crew”/);
-  assert.match(sentMail[0].text, /https:\/\/app\.example\.test\/#\/invite\/[a-f0-9]{64}/);
+  assert.match(sentMail[0].text, /https:\/\/app\.example\.test\/invite\/[a-f0-9]{64}/);
   // Only a hash of the token is stored.
   const rows = (await pg.admin('select token_hash, status from public.team_invites where team_id = $1 order by created_at', [T1])).rows;
   assert.ok(rows.every(r => r.status === 'sent' && !sentMail.some(m => m.text.includes(r.token_hash))));
@@ -165,6 +165,10 @@ test('an unregistered invitee registers, confirms the same email, and joins that
   await assert.rejects(call('NEWBIE', 'team_invite_accept', { p_token: token }), /Confirm your email/);
   // Someone else signed in with the link can't use it.
   await assert.rejects(call('OUT', 'team_invite_accept', { p_token: token }), /different email address/);
+  assert.equal((await call('SA', 'team_invite_peek', { p_token: token })).email_matches, false);
+  await assert.rejects(call('SA', 'team_invite_accept', { p_token: token }), /different email address/);
+  await assert.rejects(call('SA', 'team_invite_decline', { p_token: token }), /Invite not found/);
+  await assert.rejects(call('NEWBIE', 'team_invite_decline', { p_token: token }), /Invite not found/);
   assert.equal((await call('OUT', 'team_invite_peek', { p_token: token })).email_matches, false);
   // Email confirmed → next token carries email_verified.
   who.NEWBIE = claimsFor(NEWBIE, { email: 'new.person@example.test', name: 'New Person', verified: true });
@@ -242,7 +246,7 @@ test('profiles: own display name and photo; avatars visible to teammates and Sup
   await refused(pg.rpc(null, 'profile_set_name', { p_display_name: 'x' }));
 });
 
-test('unread: two tasks created by a teammate while the other is away show +2 until they open that board', async () => {
+test('unread: assignment and new-task badges count the assigned task once', async () => {
   // Joined just now: nothing old counts.
   assert.deepEqual(await call('MEM', 'team_unread'), { total: 0, teams: {}, invites: 0 });
   await call('OWN', 'team_task_create', { p_team_id: T1, p_title: 'Draft the brief' });
@@ -250,7 +254,8 @@ test('unread: two tasks created by a teammate while the other is away show +2 un
   // Their own tasks don't count for them; edits and status changes don't count for anyone.
   const mine = (await call('MEM', 'team_task_create', { p_team_id: T1, p_title: 'My own idea' })).id;
   await call('MEM', 'team_task_update', { p_task_id: mine, p_patch: { title: 'My own idea v2', status: 'in_progress' } });
-  assert.deepEqual(await call('MEM', 'team_unread'), { total: 2, teams: { [T1]: 2 }, invites: 0 });
+  assert.deepEqual(await call('MEM', 'team_unread'), { total: 1, teams: { [T1]: 1 }, invites: 0 });
+  assert.equal((await call('MEM', 'team_task_notifications'))[0].kind, 'assigned');
   const ownerView = await call('OWN', 'team_unread');
   assert.equal(ownerView.teams[T1], 1, 'the owner sees only the member’s task');
   // Opening the board: tasks load, then that team is marked seen (survives reloads and devices).

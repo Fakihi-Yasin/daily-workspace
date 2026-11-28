@@ -429,9 +429,13 @@ test('Super Admin edits an account’s name and email, with an audit entry; othe
   const row = (await call('SA', 'admin_list_users')).find(u => u.user_id === E);
   assert.equal(row.email_verified, true, 'an email set by a Super Admin counts as confirmed');
   assert.equal((await call('E', 'my_access')).role, 'admin', 'editing never changes the role');
-  // Now addable by that email; a token without claims doesn't wipe the edit on the next sign-in.
+  // A profile edit survives sign-in, but only the identity provider can verify an invitation recipient.
   await call('E', 'register_me');
-  await invite('A', TA, 'eve@example.test', 'E');
+  const pending = await call('A', 'team_invite_create', { p_team_id: TA, p_email: 'eve@example.test' });
+  await assert.rejects(call('E', 'team_invite_accept', { p_token: pending.token }), /different email address/);
+  who.E = claimsFor(E, { email: 'eve@example.test', name: 'Eve' });
+  await call('E', 'register_me');
+  await call('E', 'team_invite_accept', { p_token: pending.token });
   assert.ok((await call('A', 'team_get', { p_team_id: TA })).members.some(m => m.id === E && m.name === 'Eve'));
   const audit = await call('SA', 'admin_audit', { p_limit: 5 });
   assert.ok(audit.some(a => a.action === 'profile' && a.target.name === 'Eve'));

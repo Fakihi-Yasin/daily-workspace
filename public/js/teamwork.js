@@ -169,6 +169,31 @@ const completedOn = (task, ctx, date = ctx.today) => task.status === 'done' && t
   new Intl.DateTimeFormat('sv-SE', { timeZone: ctx.tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' })
     .format(new Date(task.completed_at)) === date;
 
+const NOTIFICATION_LABELS = {
+  assigned: 'Task assigned', reassigned: 'Task reassigned', deadline: 'Deadline changed',
+  mention: 'Mention', urgent: 'Urgent remark', reply: 'Reply', checked: 'Marked Checked',
+};
+
+export function TaskNotifications() {
+  const { data, reload } = useRpc('team_task_notifications', {});
+  useEffect(() => {
+    addEventListener('focus', reload);
+    return () => removeEventListener('focus', reload);
+  }, [reload]);
+  const count = (data || []).reduce((total, task) => total + task.unread, 0);
+  if (!count) return null;
+  const options = [{
+    value: '', disabled: true, label: 'Task updates',
+    content: html`<span class="row"><${Icon} name="list" size=${16} /><span class="sidebar-remarks-label">Task updates</span><span class="team-badge">${count}</span></span>`,
+  }, ...data.map(task => ({
+    value: '#/teams/' + task.team_id + '?tab=board&task=' + task.id,
+    label: firstLine(task.title),
+    content: html`<span><strong>${firstLine(task.title)}</strong><small class="muted">${task.team_name} · ${NOTIFICATION_LABELS[task.kind]} · ${task.unread} unread</small></span>`,
+  }))];
+  return html`<${Select} class="sidebar-remarks" aria-label=${'Task updates, ' + count + ' unread'} options=${options}
+    value="" onChange=${e => { location.hash = e.target.value; }} />`;
+}
+
 export function RemarkNotifications() {
   const { data, reload } = useRpc('team_remark_notifications', {});
   const count = (data || []).reduce((total, thread) => total + thread.unread, 0);
@@ -183,7 +208,7 @@ export function RemarkNotifications() {
   }, ...data.map(thread => ({
     value: '#/teams/' + thread.team_id + '?tab=remarks&thread=' + thread.id,
     label: firstLine(thread.title),
-    content: html`<span><strong>${firstLine(thread.title)}</strong><small class="muted">${thread.team_name} · ${thread.unread} unread</small></span>`,
+    content: html`<span><strong>${firstLine(thread.title)}</strong><small class="muted">${thread.team_name}${thread.kind ? ' · ' + thread.kind.split(', ').map(k => NOTIFICATION_LABELS[k]).join(', ') : ''} · ${thread.unread} unread</small></span>`,
   }))];
   return html`<${Select} class="sidebar-remarks" aria-label=${'Remarks, ' + count + ' unread'} options=${options}
     value="" onChange=${e => { location.hash = e.target.value; }} />`;
@@ -196,8 +221,22 @@ function TeamPage({ id }) {
   const { data: boot } = useResource('/api/bootstrap');
   const [tab, setTab] = useState(teamTab);
   const [thread, setThread] = useState(() => teamLocation().get('thread'));
+  const [taskId, setTaskId] = useState(() => teamLocation().get('task'));
+  const { data: taskUpdates } = useRpc(taskId ? 'team_task_notifications' : null, {});
+  const taskUpdateIds = taskUpdates?.find(t => t.team_id === id && t.id === taskId)?.notification_ids;
+  const linkedTask = data?.tasks.find(t => t.id === taskId);
+  const taskReadKey = linkedTask && tab === 'board' && taskUpdateIds?.slice().sort().join(',');
   useEffect(() => {
-    const openRoute = () => { setTab(teamTab()); setThread(teamLocation().get('thread')); };
+    if (!taskReadKey) return;
+    rpc('team_notification_read', { p_team_id: id, p_ids: taskReadKey.split(','), p_checked_ids: [] })
+      .then(() => bus.emit(false), () => {});
+  }, [id, taskReadKey]);
+  const closeTask = () => {
+    setTaskId(null);
+    history.replaceState(null, '', '#/teams/' + id + '?tab=board');
+  };
+  useEffect(() => {
+    const openRoute = () => { setTab(teamTab()); setThread(teamLocation().get('thread')); setTaskId(teamLocation().get('task')); };
     addEventListener('hashchange', openRoute);
     return () => removeEventListener('hashchange', openRoute);
   }, []);
@@ -207,6 +246,7 @@ function TeamPage({ id }) {
   };
   const selectTab = (next) => {
     setTab(next);
+    setTaskId(null);
     setThread(null);
     history.replaceState(null, '', '#/teams/' + id + (next === 'board' ? '' : '?tab=' + next));
   };
@@ -265,6 +305,8 @@ function TeamPage({ id }) {
     <div class="tabs" role="tablist">${TABS.filter(([k]) => isMember || !['remarks', 'routines'].includes(k)).map(([k, l]) => html`<button role="tab" aria-selected=${tab === k} class=${tab === k ? 'on' : ''} onClick=${() => selectTab(k)}>${l}
       ${k === 'people' ? html`<span class="count">${data.members.length}</span>` : k === 'future' ? html`<span class="count">${data.projects.filter(p => !p.moved_at).length}</span>` : ''}</button>`)}</div>
     ${tab === 'board' && html`<${Board} ctx=${ctx} />`}
+    ${tab === 'board' && taskId && (linkedTask ? html`<${TeamTaskDetails} task=${linkedTask} ctx=${ctx} onClose=${closeTask} />`
+      : html`<${Modal} title="Task unavailable" onClose=${closeTask}><p>This task could not be found.</p><//>`)}
     ${tab === 'people' && html`<${People} ctx=${ctx} />`}
     ${tab === 'scores' && html`<${Scores} ctx=${ctx} />`}
     ${tab === 'future' && html`<${Future} ctx=${ctx} />`}
@@ -385,7 +427,7 @@ function Board({ ctx }) {
       ${!ctx.team.tasks.some(k => completedOn(k,ctx,historyDate)) && html`<p class="muted">No tasks completed on this day.</p>`}
     <//>`}
     ${editing && html`<${TaskModal} ctx=${ctx} task=${editing} onClose=${() => setEditing(null)} />`}
-    ${remarks && html`<${RemarksModal} teamId=${ctx.team.team.id} task=${remarks} onClose=${() => setRemarks(null)} />`}
+    ${remarks && html`<${RemarksModal} teamId=${ctx.team.team.id} members=${ctx.team.members} task=${remarks} onClose=${() => setRemarks(null)} />`}
   </div>`;
 }
 
@@ -452,11 +494,17 @@ function TaskCard({ k, ctx, onDrag, onEnd, onStatus, onEdit, onRemarks }) {
   </article>`;
 }
 
-function RemarksModal({ teamId, task, thread, onClose }) {
+function RemarksModal({ teamId, task, thread, members = [], onClose }) {
   const rootId = thread?.id;
   const { data, error } = useRpc(task ? 'team_remarks' : rootId ? 'team_remark_thread' : null,
     task ? { p_task_id: task.id } : { p_team_id: teamId, p_root_id: rootId });
   const readKey = data && data.map(r => r.id).join(',');
+  const checkedKey = data && data.filter(r => r.checked_at).map(r => r.id).join(',');
+  useEffect(() => {
+    if (!checkedKey) return;
+    rpc('team_notification_read', { p_team_id: teamId, p_ids: [], p_checked_ids: checkedKey.split(',') })
+      .then(() => bus.emit(false), () => {});
+  }, [teamId, checkedKey]);
   useEffect(() => {
     if (!readKey) return;
     rpc('team_remark_read', { p_team_id: teamId, p_ids: readKey.split(',') }).then(() => bus.emit(false), () => {});
@@ -495,7 +543,13 @@ function RemarksModal({ teamId, task, thread, onClose }) {
     </div>`}
     <form class="stack" onSubmit=${submit}>
       <label class="field">${reply || rootId ? 'Your reply' : 'Remark or question'}<textarea rows="3" maxlength="2000" required value=${body} onInput=${e => setBody(e.target.value)} /></label>
-      <div class="row wrap">${reply ? html`<button type="button" class="btn" onClick=${() => setReply(null)}>Cancel reply</button>`
+      <div class="row wrap">
+        ${members.some(m => m.email && m.id !== window.__dash.user.id) && html`<${Select} value="" aria-label="Mention teammate" style="width:auto"
+          onChange=${e => { const email = e.target.value; if (email) setBody(old => (old ? old.trimEnd() + ' ' : '') + '@' + email + ' '); }}>
+          <option value="">Mention teammate</option>
+          ${members.filter(m => m.email && m.id !== window.__dash.user.id).map(m => html`<option value=${m.email}>${m.name}</option>`)}
+        <//>`}
+        ${reply ? html`<button type="button" class="btn" onClick=${() => setReply(null)}>Cancel reply</button>`
         : !rootId && html`<label class="row"><input type="checkbox" checked=${urgent} onChange=${e => setUrgent(e.target.checked)} />Urgent</label>`}
         <span class="spacer"></span><button class="btn primary" disabled=${busy || !body.trim()}>${reply || rootId ? 'Post reply' : 'Post remark'}</button></div>
     </form>
@@ -593,9 +647,9 @@ function InviteMember({ teamId }) {
       setProblem({ text: err.message, signIn: !!err.needsSignIn });
     } finally { setBusy(false); }
   };
+  const [cancelInvite, setCancelInvite] = useState(null);
   const revoke = async (i) => {
-    if (!confirm(`Cancel the invite to ${i.email}? The link stops working.`)) return;
-    try { await change('team_invite_revoke', { p_invite_id: i.id }, 'Invite cancelled'); reload(); } catch { /* toast shown */ }
+    try { await change('team_invite_revoke', { p_invite_id: i.id }, 'Invite cancelled'); setCancelInvite(null); reload(); } catch { /* toast shown */ }
   };
   return html`<section class="card flat add-member" aria-labelledby="invite-h">
     <h4 id="invite-h">Add member</h4>
@@ -619,8 +673,24 @@ function InviteMember({ teamId }) {
     ${invites && invites.length > 0 && html`<div><p class="small muted" style="margin:4px 0 6px">Waiting for an answer</p>
       <ul class="invite-list">${invites.map(i => html`<li key=${i.id}><span class="em">${i.email}</span>
         <span class="small muted">${i.emailed ? 'emailed ' + fmtWhen(i.sent_at) : 'in the app only (no email) · ' + fmtWhen(i.created_at)} · expires ${fmtWhen(i.expires_at)}</span><span class="spacer"></span>
-        <button class="btn sm" onClick=${() => revoke(i)}>Cancel invite</button></li>`)}</ul></div>`}
+        <button class="btn sm danger" onClick=${() => setCancelInvite(i)}>Cancel invite</button></li>`)}</ul></div>`}
+    ${cancelInvite && html`<${ConfirmTeamAction} title="Cancel invite" onClose=${() => setCancelInvite(null)} onConfirm=${() => revoke(cancelInvite)}>
+      <p>Cancel the invitation to <strong>${cancelInvite.email}</strong>? The invitation link will stop working.</p>
+    <//>`}
   </section>`;
+}
+
+function ConfirmTeamAction({ title, onClose, onConfirm, children }) {
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try { await onConfirm(); } finally { setBusy(false); }
+  };
+  return html`<${Modal} title=${title} onClose=${() => { if (!busy) onClose(); }}>
+    ${children}
+    <div class="row"><span class="spacer"></span><button class="btn" disabled=${busy} onClick=${onClose}>Back</button>
+      <button class="btn danger" disabled=${busy} onClick=${submit}>${title}</button></div>
+  <//>`;
 }
 
 async function copyText(text) {
@@ -762,11 +832,14 @@ function MemberPicker({ teamId }) {
 // ---------- people: membership and who is doing what ----------
 function People({ ctx }) {
   const teamId = ctx.team.team.id;
+  const [removing, setRemoving] = useState(null);
   const remove = async (m) => {
-    if (!confirm(`Remove ${m.name} from this team? They lose access to it at once; their tasks here become unassigned.`)) return;
-    try { await change('team_remove_member', { p_team_id: teamId, p_user_id: m.id }, 'Removed'); } catch { /* toast shown */ }
+    try { await change('team_remove_member', { p_team_id: teamId, p_user_id: m.id }, 'Removed'); setRemoving(null); } catch { /* toast shown */ }
   };
   return html`<div>
+    ${removing && html`<${ConfirmTeamAction} title="Remove member" onClose=${() => setRemoving(null)} onConfirm=${() => remove(removing)}>
+      <p>Remove <strong>${removing.name}</strong> from <strong>${ctx.team.team.name}</strong>? This removes access to this team only. Their tasks in this team become unassigned.</p>
+    <//>`}
     ${ctx.owner && html`<${InviteMember} teamId=${teamId} />`}
     ${ctx.owner && isSuper() && html`<${MemberPicker} teamId=${teamId} />`}
     <div class="cards">
@@ -775,7 +848,7 @@ function People({ ctx }) {
         const by = (s) => mine.filter(k => k.status === s);
         return html`<div class="card flat person" key=${m.id}>
           <div class="row"><div class="person-head"><${Avatar} p=${m} size=${40} /><div class="person-id"><strong>${m.name}${m.id === ctx.me.id ? ' (you)' : ''}</strong><span class="small muted">${m.email || 'no email'}</span></div></div>
-            <span class="spacer"></span>${m.owner ? html`<${Chip} color="solid">Owner<//>` : ctx.owner && html`<button class="btn sm danger" onClick=${() => remove(m)}>Remove</button>`}</div>
+            <span class="spacer"></span>${m.owner ? html`<${Chip} color="solid">Owner<//>` : ctx.owner && html`<button class="btn sm danger" onClick=${() => setRemoving(m)}>Remove member</button>`}</div>
           <div class="row wrap small" style="margin-top:8px">
             <${Chip}>${by('todo').length} to do<//><${Chip} color="blue">${by('in_progress').length} in progress<//>
             <${Chip} color=${by('blocked').length ? 'pink' : 'ink'}>${by('blocked').length} blocked<//><${Chip} color="mint">${by('done').length} done<//></div>
@@ -949,15 +1022,19 @@ function RemarksInbox({ ctx, inbox, threadId, clearThread }) {
           ${r.task_title && html`<button class="btn sm linked-task" title=${r.task_title}
             onClick=${() => setTask(ctx.team.tasks.find(t => t.id === r.task_id))}>${r.task_title}</button>`}</div>
       </article>`)}
-    ${thread && html`<${RemarksModal} key=${thread.id || 'new'} teamId=${ctx.team.team.id} thread=${thread}
+    ${thread && html`<${RemarksModal} key=${thread.id || 'new'} teamId=${ctx.team.team.id} members=${ctx.team.members} thread=${thread}
       onClose=${() => { setOpen(null); clearThread(); }} />`}
-    ${task && (canEdit(ctx, task) ? html`<${TaskModal} ctx=${ctx} task=${task} onClose=${() => setTask(null)} />`
-      : html`<${Modal} title="Team task" onClose=${() => setTask(null)}>
-          <div class="stack"><strong><${TaskText} text=${task.title} /></strong>
-            <div class="row wrap"><${Chip}>${statusLabel(task.status)}<//><${PersonLabel} person=${task.assignee} me=${ctx.me.id} />
-              ${task.due_date && html`<span class="small muted">Due ${fmtShort(task.due_date)}</span>`}</div></div>
-        <//>`)}
+    ${task && html`<${TeamTaskDetails} ctx=${ctx} task=${task} onClose=${() => setTask(null)} />`}
   </section>`;
+}
+
+function TeamTaskDetails({ ctx, task, onClose }) {
+  if (canEdit(ctx, task)) return html`<${TaskModal} ctx=${ctx} task=${task} onClose=${onClose} />`;
+  return html`<${Modal} title="Team task" onClose=${onClose}>
+    <div class="stack"><strong><${TaskText} text=${task.title} /></strong>
+      <div class="row wrap"><${Chip}>${statusLabel(task.status)}<//><${PersonLabel} person=${task.assignee} me=${ctx.me.id} />
+        ${task.due_date && html`<span class="small muted">Due ${fmtShort(task.due_date)}</span>`}</div></div>
+  <//>`;
 }
 
 const TEAM_REPEATS = [['daily', 'Daily'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly'], ['monthly', 'Monthly']];
@@ -1012,18 +1089,23 @@ export function InvitePage({ sub }) {
   const [renew, setRenew] = useState(false);
   const load = async () => {
     try { setState({ data: await rpc('team_invite_peek', { p_token: token }), error: null }); }
-    catch (e) { setState({ data: null, error: e.message }); }
+    catch (e) { setState({ data: null, error: e.message, auth: !!e.auth }); }
   };
   useEffect(() => { load(); }, [token]);
   const done = () => { window.__dash.clearPendingInvite(); };
-  const accept = async () => {
+  const decide = async (accept) => {
     setBusy(true);
     try {
-      const r = await rpc('team_invite_accept', { p_token: token });
+      const r = await rpc(accept ? 'team_invite_accept' : 'team_invite_decline', { p_token: token });
       done(); bus.emit(false); refreshUnread();
-      toast({ msg: `You joined “${state.data.team_name}”` });
-      location.hash = '#/teams/' + r.team_id;
-    } catch (e) { toast({ msg: e.message, kind: 'error' }); setBusy(false); load(); }
+      if (accept) {
+        toast({ msg: `You joined “${state.data.team_name}”` });
+        location.hash = '#/teams/' + r.team_id;
+      } else {
+        setState({ data: { state: 'declined' }, error: null });
+      }
+    } catch (e) { toast({ msg: e.message, kind: 'error' }); await load(); }
+    finally { setBusy(false); }
   };
   const recheck = async () => {
     setBusy(true);
@@ -1033,28 +1115,28 @@ export function InvitePage({ sub }) {
   };
   const switchAccount = () => window.__dash.logout(); // the invite is kept for the next sign-in
   const d = state.data;
-  const head = html`<header class="page-head"><h1>Team invite</h1></header>`;
-  if (state.error) return html`<div>${head}<p class="notice" role="alert">${state.error}</p></div>`;
-  if (!d) return html`<div>${head}<p class="muted">Loading…</p></div>`;
+  const head = html`<header class="page-head"><h1>Review invitation</h1></header>`;
+  if (state.error) return html`<div class="signin-card card">${head}<p class="notice" role="alert">${state.error}</p>
+    <button class="btn" onClick=${state.auth ? () => window.__dash.signInAgain() : load}>${state.auth ? 'Sign in again' : 'Try again'}</button></div>`;
+  if (!d) return html`<div class="signin-card card">${head}<p class="muted">Loading…</p></div>`;
   if (d.state !== 'ok') {
-    const why = { invalid: 'This invite link isn’t valid. Check that you copied the whole link.', used: 'This invite was already used.', revoked: 'This invite was cancelled.', expired: 'This invite has expired.' }[d.state];
-    return html`<div>${head}<div class="card invite-card stack">
+    const why = { invalid: 'This invite link isn’t valid. Check that you copied the whole link.', used: 'This invite was already used.', revoked: 'This invite was cancelled.', declined: 'Invitation declined.', expired: 'This invite has expired.' }[d.state];
+    return html`<div class="signin-card card">${head}<div class="card invite-card stack">
       <p><strong>${why}</strong>${d.team_name ? ` (team “${d.team_name}”)` : ''}</p>
-      ${d.state !== 'used' && html`<p class="muted">Ask the team owner to send you a new invite.</p>`}
+      ${!['used', 'declined'].includes(d.state) && html`<p class="muted">Ask the team owner to send you a new invite.</p>`}
       <div class="row"><a class="btn" href="#/teams" onClick=${done}>Go to Team Work</a></div></div></div>`;
   }
-  return html`<div>${head}<div class="card invite-card stack">
+  return html`<div class="signin-card card">${head}<div class="card invite-card stack">
     <p><strong>${d.inviter_name}</strong> invited you to join the team <strong>“${d.team_name}”</strong>.</p>
     <p class="small muted">The invite is for ${d.invited_email} and works once, until ${fmtWhen(d.expires_at)}. Joining gives you this team only; your role and your own dashboard don’t change.</p>
-    ${d.already_member ? html`<p class="notice blue">You’re already a member of this team.</p>
-        <div class="row"><a class="btn primary" href=${'#/teams/' + d.team_id} onClick=${done}>Open the team</a></div>`
-      : !d.email_matches ? html`<p class="notice" role="alert">You’re signed in as <strong>${d.my_email || 'an account without an email'}</strong>, but this invite is for ${d.invited_email}. Sign out, then sign in or create an account with that email.</p>
-        <div class="row"><button class="btn primary" onClick=${switchAccount}>Sign out and switch account</button></div>`
+    ${!d.email_matches ? html`<p class="notice" role="alert">You’re signed in as <strong>${d.my_email || 'an account without an email'}</strong>, but this invite is for ${d.invited_email}. Sign out, then sign in or create an account with that email.</p>
+        <div class="row"><button class="btn primary" onClick=${switchAccount}>Switch account</button></div>`
       : !d.my_email_verified ? html`<p class="notice" role="alert">Confirm your email address first: open the confirmation email we sent to <strong>${d.my_email}</strong> when you signed up and click its link. Then come back here.</p>
         ${renew ? html`<p class="notice" role="alert">Your sign-in needs to be renewed to pick up the confirmed email. Sign in again: you’ll come back to this invitation.</p>
           <div class="row"><button class="btn primary" onClick=${() => window.__dash.signInAgain()}>Sign in again</button></div>`
         : html`<div class="row"><button class="btn primary" disabled=${busy} onClick=${recheck}>${busy ? 'Checking…' : 'I’ve confirmed it — check again'}</button></div>`}`
-      : html`<div class="row"><button class="btn primary" disabled=${busy} onClick=${accept}>${busy ? 'Joining…' : 'Join “' + d.team_name + '”'}</button>
-          <a class="btn" href="#/teams" onClick=${done}>Not now</a></div>`}
+      : html`<div class="row"><button class="btn primary" disabled=${busy} onClick=${() => decide(true)}>Accept invitation</button>
+          <button class="btn" disabled=${busy} onClick=${() => decide(false)}>Decline invitation</button></div>`}
+    <p><a class="link-btn" href="#/teams" onClick=${done}>Back to workspace</a></p>
   </div></div>`;
 }

@@ -37,9 +37,10 @@ test('with only RESEND_API_KEY set: sent from Daily Workspace, link on the produ
   assert.equal(mail.headers.Authorization, 'Bearer ' + KEY, 'the key is used only in the request to Resend');
   assert.equal(mail.body.from, 'Daily Workspace <notifications@notify.freshhomerecipes.com>');
   assert.deepEqual(mail.body.to, ['client@example.com']);
-  assert.ok(mail.body.text.includes('https://daily-workspace-nu.vercel.app/#/invite/' + INV.token));
+  assert.ok(mail.body.text.includes('https://daily-workspace-nu.vercel.app/invite/' + INV.token));
   assert.match(mail.body.subject, /Yasin invited you to the team “Studio”/);
   assert.match(mail.body.text, /on Daily Workspace/);
+  assert.match(mail.body.html, />Review invitation<\/a>/);
   assert.deepEqual(f.calls.rpc.map(c => c[0]), ['team_invite_create', 'team_invite_mark']);
   assert.equal(f.calls.rpc[1][1].p_status, 'sent');
   assert.ok(!JSON.stringify(r).includes(KEY), 'the key never appears in a response');
@@ -52,7 +53,7 @@ test('no key: invitation saved, clearly no email, invite link returned for Copy 
   const r = await post({ ...ENV, RESEND_API_KEY: '' }, f);
   assert.deepEqual([r.body.saved, r.body.emailed, r.body.code, r.body.missing], [true, false, 'email_not_configured', ['RESEND_API_KEY']]);
   assert.match(r.body.message, /no email was sent/);
-  assert.equal(r.body.invite_url, 'https://daily-workspace-nu.vercel.app/#/invite/' + INV.token);
+  assert.equal(r.body.invite_url, 'https://daily-workspace-nu.vercel.app/invite/' + INV.token);
   assert.equal(f.calls.resend.length, 0);
 });
 
@@ -62,7 +63,7 @@ test('send failures: a clear error, never "Invite sent", the link kept as a fall
     const r = await post(ENV, f);
     assert.deepEqual([r.status, r.body.emailed, r.body.sent, r.body.code], [200, false, undefined, 'email_failed'], mode);
     assert.match(r.body.message, /no email was sent: the email service (refused it \(HTTP 403: The domain is not verified\)|could not be reached|did not confirm acceptance)/);
-    assert.equal(r.body.invite_url, 'https://daily-workspace-nu.vercel.app/#/invite/' + INV.token);
+    assert.equal(r.body.invite_url, 'https://daily-workspace-nu.vercel.app/invite/' + INV.token);
     assert.ok(!JSON.stringify(r).includes(KEY));
     assert.equal(f.calls.rpc.at(-1)[1].p_status, 'failed');
   }

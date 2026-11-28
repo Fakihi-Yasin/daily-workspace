@@ -3,7 +3,10 @@
   "framework": null,
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
+  "ignoreCommand": "test \"$VERCEL_ENV\" = production && git log -1 --format=%B | grep -Fq '[hold production for invite verification]'",
   "outputDirectory": "dist",
+  "crons": [{ "path": "/api/daily-summary", "schedule": "0 9 * * *" }],
+  "rewrites": [{ "source": "/invite/:token", "destination": "/" }],
   "headers": [
     {
       "source": "/(.*)",
