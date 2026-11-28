@@ -6,6 +6,7 @@ import { createLocalBackend } from './local-backend.js';
 import { createLocalStore, decode, ACTIVE_USER_KEY } from './storage.js';
 import { createCloudStore, createSupabaseRemote } from './cloud-store.js';
 import { createRpc } from './supabase-rpc.js';
+import { createInviteSender } from './invite-client.js';
 import { mount } from '../public/js/app.js';
 import { render } from 'preact';
 import { downloadJson, bus } from '../public/js/lib.js';
@@ -149,26 +150,18 @@ async function start() {
     // Own profile (display name, photo) from the database; Team Work and Users show the same avatar.
     profile: access && access.profile ? access.profile : null,
     // Re-read this account with a fresh sign-in token (e.g. after confirming the email address).
+    // If Auth0 can't renew silently, the error carries needsSignIn: the page shows "Sign in again".
     refreshMe: rpc ? async () => {
-      try { await auth.getToken({ fresh: true }); } catch (e) { if (e.auth) void reauthenticate(); throw e; }
+      try { await auth.getToken({ fresh: true }); }
+      catch (e) { if (e.auth) throw Object.assign(new Error('Your sign-in needs to be renewed to see the change. Sign in again.'), { needsSignIn: true }); throw e; }
       const me = await rpc('register_me');
       window.__dash.profile = me.profile || window.__dash.profile;
       return me;
     } : null,
     // Team invites: /api/invite saves the invitation and emails it when a provider is set up (api/_invite.mjs).
-    sendInvite: rpc ? async (teamId, email) => {
-      let token;
-      try { token = await auth.getToken({ fresh: true }); } catch (e) { if (e.auth) void reauthenticate(); throw e; }
-      let res;
-      try {
-        res = await fetch('/api/invite', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ team_id: teamId, email }) });
-      } catch { throw Object.assign(new Error('No connection to the server. No invite was sent.'), { offline: true }); }
-      let body = null;
-      try { body = await res.json(); } catch { body = null; }
-      // 200 = the invitation is saved; body.emailed says whether an email actually went out.
-      if (!res.ok || !body || body.saved !== true) throw Object.assign(new Error((body && body.message) || `The invite wasn’t sent (HTTP ${res.status}).`), { status: res.status, code: body && body.code, missing: body && body.missing });
-      return body;
-    } : null,
+    sendInvite: rpc ? createInviteSender({ getToken: auth.getToken }) : null,
+    // Sign in again and come back to this same page (used by "Sign in again" prompts).
+    signInAgain: () => auth.login({ hash: window.location.hash }),
     clearPendingInvite: () => { try { window.localStorage.removeItem(PENDING_INVITE); } catch { /* none */ } },
     storageKind: sync ? 'cloud' : 'browser',
     sync: sync && sync.api,

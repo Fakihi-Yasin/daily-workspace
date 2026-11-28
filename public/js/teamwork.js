@@ -590,7 +590,7 @@ function InviteMember({ teamId }) {
       setEmail('');
       reload();
     } catch (err) {
-      setProblem(err.message);
+      setProblem({ text: err.message, signIn: !!err.needsSignIn });
     } finally { setBusy(false); }
   };
   const revoke = async (i) => {
@@ -602,10 +602,12 @@ function InviteMember({ teamId }) {
     <form class="invite-form" onSubmit=${send}>
       <label class="sr-only" for="invite-email">Email address</label>
       <input id="invite-email" type="email" inputmode="email" autocomplete="off" spellcheck="false" maxlength="254" placeholder="Their full email, e.g. name@example.com"
-        value=${email} onInput=${(e) => { setEmail(e.target.value); setProblem(null); }} />
+        value=${email} onInput=${(e) => { setEmail(e.target.value); if (problem && !problem.signIn) setProblem(null); }} />
       <button class="btn primary" disabled=${busy || !valid}><${Icon} name="plus" size=${16} />${busy ? 'Sending…' : 'Send invite'}</button>
     </form>
-    ${problem && html`<p class="notice" role="alert">${problem}</p>`}
+    ${problem && html`<div class="notice" role="alert"><p style="margin:0">${problem.text}</p>
+      ${problem.signIn && html`<div class="row" style="margin-top:8px"><button type="button" class="btn sm primary" onClick=${() => window.__dash.signInAgain()}>Sign in again</button>
+        <span class="small muted">You’ll come back to this team.</span></div>`}</div>`}
     ${note && html`<div class=${'notice invite-note' + (note.failed ? ' failed' : '')} role=${note.failed ? 'alert' : 'status'}>
       <p><strong>${note.failed ? 'The email to ' + note.email + ' failed.' : 'No email was sent to ' + note.email + '.'}</strong>${' '}${note.text.replace(/^Invitation saved, but no email was sent: /, '').replace(/^./, c => c.toUpperCase())}</p>
       ${note.url && html`<p class="small">The invitation is saved. You can send them this link yourself: it works only for ${note.email}, once, for 7 days.</p>
@@ -1007,6 +1009,7 @@ export function InvitePage({ sub }) {
   const token = sub;
   const [state, setState] = useState({ data: null, error: null });
   const [busy, setBusy] = useState(false);
+  const [renew, setRenew] = useState(false);
   const load = async () => {
     try { setState({ data: await rpc('team_invite_peek', { p_token: token }), error: null }); }
     catch (e) { setState({ data: null, error: e.message }); }
@@ -1024,7 +1027,9 @@ export function InvitePage({ sub }) {
   };
   const recheck = async () => {
     setBusy(true);
-    try { await window.__dash.refreshMe(); await load(); } catch (e) { toast({ msg: e.message, kind: 'error' }); } finally { setBusy(false); }
+    try { await window.__dash.refreshMe(); await load(); }
+    catch (e) { if (e.needsSignIn) setRenew(true); else toast({ msg: e.message, kind: 'error' }); }
+    finally { setBusy(false); }
   };
   const switchAccount = () => window.__dash.logout(); // the invite is kept for the next sign-in
   const d = state.data;
@@ -1046,7 +1051,9 @@ export function InvitePage({ sub }) {
       : !d.email_matches ? html`<p class="notice" role="alert">You’re signed in as <strong>${d.my_email || 'an account without an email'}</strong>, but this invite is for ${d.invited_email}. Sign out, then sign in or create an account with that email.</p>
         <div class="row"><button class="btn primary" onClick=${switchAccount}>Sign out and switch account</button></div>`
       : !d.my_email_verified ? html`<p class="notice" role="alert">Confirm your email address first: open the confirmation email we sent to <strong>${d.my_email}</strong> when you signed up and click its link. Then come back here.</p>
-        <div class="row"><button class="btn primary" disabled=${busy} onClick=${recheck}>${busy ? 'Checking…' : 'I’ve confirmed it — check again'}</button></div>`
+        ${renew ? html`<p class="notice" role="alert">Your sign-in needs to be renewed to pick up the confirmed email. Sign in again: you’ll come back to this invitation.</p>
+          <div class="row"><button class="btn primary" onClick=${() => window.__dash.signInAgain()}>Sign in again</button></div>`
+        : html`<div class="row"><button class="btn primary" disabled=${busy} onClick=${recheck}>${busy ? 'Checking…' : 'I’ve confirmed it — check again'}</button></div>`}`
       : html`<div class="row"><button class="btn primary" disabled=${busy} onClick=${accept}>${busy ? 'Joining…' : 'Join “' + d.team_name + '”'}</button>
           <a class="btn" href="#/teams" onClick=${done}>Not now</a></div>`}
   </div></div>`;
