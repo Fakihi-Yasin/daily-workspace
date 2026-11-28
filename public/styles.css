@@ -990,3 +990,6 @@ kbd { font: 600 12px/1 ui-monospace, monospace; padding: 2px 6px; border: 1px so
   .sidebar-remarks .field-trigger { padding: 5px; }
   .sidebar-remarks .sidebar-remarks-label, .sidebar-remarks .field-chevron { display: none; }
 }
+.invite-note p { margin: 0 0 6px; }
+.invite-note.failed { background: var(--pink-soft); }
+.invite-link-row input { flex: 1; min-width: 220px; font-family: ui-monospace, monospace; font-size: 12.5px; }

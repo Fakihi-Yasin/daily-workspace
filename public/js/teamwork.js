@@ -582,7 +582,11 @@ function InviteMember({ teamId }) {
       // Same answer for every address: whether it has an account is never shown here.
       const r = await window.__dash.sendInvite(teamId, email.trim());
       if (r.emailed) toast({ msg: 'Invite sent' });
-      else { toast({ msg: 'Invitation saved · no email sent' }); setNote({ email: email.trim(), text: r.message, url: r.invite_url }); }
+      else {
+        const failed = r.code === 'email_failed';
+        toast({ msg: failed ? 'Email failed · invitation saved, copy the link' : 'Invitation saved · no email sent', kind: failed ? 'error' : undefined });
+        setNote({ email: email.trim(), text: r.message, url: r.invite_url, failed });
+      }
       setEmail('');
       reload();
     } catch (err) {
@@ -602,16 +606,24 @@ function InviteMember({ teamId }) {
       <button class="btn primary" disabled=${busy || !valid}><${Icon} name="plus" size=${16} />${busy ? 'Sending…' : 'Send invite'}</button>
     </form>
     ${problem && html`<p class="notice" role="alert">${problem}</p>`}
-    ${note && html`<p class="notice" role="status"><strong>No email was sent to ${note.email}.</strong> ${note.text.replace(/^Invitation saved, but no email was sent: /, '').replace(/^./, c => c.toUpperCase())}</p>`}
-    ${note?.url && html`<label class="field">Invitation link for this email
-      <input readonly value=${note.url} onFocus=${e => e.currentTarget.select()} />
-    </label>`}
+    ${note && html`<div class=${'notice invite-note' + (note.failed ? ' failed' : '')} role=${note.failed ? 'alert' : 'status'}>
+      <p><strong>${note.failed ? 'The email to ' + note.email + ' failed.' : 'No email was sent to ' + note.email + '.'}</strong>${' '}${note.text.replace(/^Invitation saved, but no email was sent: /, '').replace(/^./, c => c.toUpperCase())}</p>
+      ${note.url && html`<p class="small">The invitation is saved. You can send them this link yourself: it works only for ${note.email}, once, for 7 days.</p>
+        <div class="row wrap invite-link-row">
+          <input readonly aria-label="Invitation link" value=${note.url} onFocus=${e => e.currentTarget.select()} />
+          <button type="button" class="btn sm primary" onClick=${() => copyText(note.url)}><${Icon} name="link" size=${14} />Copy invite link</button></div>`}
+    </div>`}
     <p class="hint">The invitation waits under Team Work → Invitations for whoever has that confirmed email, and is also emailed when email is set up. They join this team only, and only when they click Accept. It works once, for 7 days; their role doesn’t change.</p>
     ${invites && invites.length > 0 && html`<div><p class="small muted" style="margin:4px 0 6px">Waiting for an answer</p>
       <ul class="invite-list">${invites.map(i => html`<li key=${i.id}><span class="em">${i.email}</span>
         <span class="small muted">${i.emailed ? 'emailed ' + fmtWhen(i.sent_at) : 'in the app only (no email) · ' + fmtWhen(i.created_at)} · expires ${fmtWhen(i.expires_at)}</span><span class="spacer"></span>
         <button class="btn sm" onClick=${() => revoke(i)}>Cancel invite</button></li>`)}</ul></div>`}
   </section>`;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast({ msg: 'Invite link copied' }); }
+  catch { toast({ msg: 'Couldn’t copy: select the link and copy it', kind: 'error' }); }
 }
 
 // Team Work → Invitations: open invitations for this account's confirmed email. Joining needs Accept.

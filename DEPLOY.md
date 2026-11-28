@@ -326,19 +326,22 @@ Super Admin. `npm test` includes `test/roles-teams.test.js`, which runs the same
   activity, pending invites) and needs the team name typed. Accounts, personal dashboards and other
   teams are untouched. Every team deletion is in the audit log (who, team name, when, counts).
 
-### Email provider (optional: needed only to email the link)
-Without it invitations still work in the app for existing accounts with a confirmed email (and for
-people who later sign up with the invited email); the owner is told that no email was sent. Set these in Vercel → Settings → Environment Variables (Production), then redeploy:
+### Email (Resend) for invitations
+Invitations are emailed by the **Vercel Function** `api/invite.mjs` (not Supabase). Sender
+`Daily Workspace <notifications@notify.freshhomerecipes.com>` and links on
+`https://daily-workspace-nu.vercel.app` are built in (override with `INVITE_FROM_EMAIL` / `APP_URL`).
+Vercel → project **daily-workspace** → Settings → Environment Variables, environment **Production**:
 
-| Name | Value |
-|---|---|
-| `RESEND_API_KEY` | from [Resend](https://resend.com) (Vercel Marketplace: `resend/resend-email`), secret |
-| `INVITE_FROM_EMAIL` | e.g. `Dashboard <invites@your-domain.com>`: an address on a domain verified in Resend |
-| `APP_URL` | optional; the link's origin. Defaults to `https://<VERCEL_PROJECT_PRODUCTION_URL>` |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | already set (also used by the function) |
+| Name | Value | Notes |
+|---|---|---|
+| `RESEND_API_KEY` | the Resend API key | **Sensitive**. Only read by the function on the server: never in the frontend, the repository or logs |
+| `INVITE_EMAIL_ALLOWLIST` | your own test address(es), comma-separated | test mode: only these get emails |
+| `INVITE_EMAIL_LIVE` | `true` | add only after the test: emails go to every invitee |
 
-Auth0: the existing post-login Action already puts `email_verified` in the token; nothing to change.
-For "Create an account" to work, sign-ups must be enabled on the Auth0 database connection.
+Redeploy after changing them. Without `INVITE_EMAIL_LIVE=true`, nobody outside the allowlist gets an
+email. Whenever an email isn't sent (test mode, no key, Resend refused or unreachable) the owner sees
+why, the invitation is still saved in the app, and **Copy invite link** gives them the link to send
+themselves. Task and remark notifications stay in the app; there is no email digest.
 
 ### Local test
 `INVITE_TEST_OUTBOX=/tmp/outbox.jsonl APP_URL=http://localhost:4323 SUPABASE_URL=http://localhost:54321 SUPABASE_PUBLISHABLE_KEY=sb_publishable_test node scripts/preview.js dist-test 4323`

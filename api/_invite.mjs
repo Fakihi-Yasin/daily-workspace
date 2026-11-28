@@ -11,21 +11,32 @@
 //      the answer "Invite sent". Without a provider (or if sending fails) the answer says clearly that
 //      no email was sent; the invitation still works in the app.
 
+// Sender and public address of the app. Not secrets: they can be overridden with INVITE_FROM_EMAIL
+// and APP_URL. The only secret is RESEND_API_KEY (Vercel → Settings → Environment Variables), which is
+// read here on the server only: never sent to the browser, never logged, never in the repository.
+export const DEFAULT_FROM = 'Daily Workspace <notifications@notify.freshhomerecipes.com>';
+export const DEFAULT_APP_URL = 'https://daily-workspace-nu.vercel.app';
+
 const IN_APP = 'If this address belongs to an account with a confirmed email, they’ll find the invitation under Team Work → Invitations (or after they sign up with it).';
 export const MISSING_EMAIL_MESSAGE = 'Invitation saved, but no email was sent: no email provider is set up for this app. ' + IN_APP;
 
+// Sending to everyone needs INVITE_EMAIL_LIVE=true. Until then the app is in test mode: only the
+// addresses in INVITE_EMAIL_ALLOWLIST (comma-separated, e.g. your own inbox) get emails; everyone else's
+// invitation is saved in the app and the owner gets the link to copy.
 export function emailConfig(env) {
-  const missing = [];
-  if (!env.RESEND_API_KEY) missing.push('RESEND_API_KEY');
-  if (!env.INVITE_FROM_EMAIL) missing.push('INVITE_FROM_EMAIL');
+  const live = String(env.INVITE_EMAIL_LIVE || '').trim().toLowerCase() === 'true';
+  const list = String(env.INVITE_EMAIL_ALLOWLIST || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const allow = live ? [] : (list.length ? list : ['\u0000none']); // test mode with no list: nobody
+  const from = String(env.INVITE_FROM_EMAIL || '').trim() || DEFAULT_FROM;
   // Local test builds only: write emails to a file instead of sending them. Refused on Vercel.
-  if (env.INVITE_TEST_OUTBOX && !env.VERCEL) return { ok: true, outbox: env.INVITE_TEST_OUTBOX, from: 'Dashboard <invites@test.invalid>' };
-  return missing.length ? { ok: false, missing } : { ok: true, key: env.RESEND_API_KEY, from: env.INVITE_FROM_EMAIL };
+  if (env.INVITE_TEST_OUTBOX && !env.VERCEL) return { ok: true, outbox: env.INVITE_TEST_OUTBOX, from, allow };
+  const key = String(env.RESEND_API_KEY || '').trim();
+  return key ? { ok: true, key, from, allow } : { ok: false, missing: ['RESEND_API_KEY'] };
 }
 
 // The link's origin never comes from the request (a forged Host header can't redirect invitees).
 export function appUrl(env) {
-  const u = (env.APP_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? 'https://' + env.VERCEL_PROJECT_PRODUCTION_URL : '')).replace(/\/+$/, '');
+  const u = String(env.APP_URL || DEFAULT_APP_URL).trim().replace(/\/+$/, '');
   return /^https?:\/\/[a-z0-9.:-]+$/i.test(u) ? u : '';
 }
 
@@ -36,12 +47,12 @@ const plain = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').tri
 export function inviteEmail({ inviter, team, link, email, expiresAt }) {
   const until = new Date(expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const subject = `${plain(inviter)} invited you to the team “${plain(team)}”`;
-  const text = `${plain(inviter)} invited you to join the team “${plain(team)}” on Dashboard.\n\n`
+  const text = `${plain(inviter)} invited you to join the team “${plain(team)}” on Daily Workspace.\n\n`
     + `Open this link to join:\n${link}\n\n`
     + `Sign in, or create an account, with this email address: ${email}. The invite works once and expires on ${until}.\n`
     + `If you didn't expect this, ignore this email.`;
   const html = `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:15px;line-height:1.5;color:#1b1f1d;max-width:520px">
-<p><strong>${esc(plain(inviter))}</strong> invited you to join the team <strong>“${esc(plain(team))}”</strong> on Dashboard.</p>
+<p><strong>${esc(plain(inviter))}</strong> invited you to join the team <strong>“${esc(plain(team))}”</strong> on Daily Workspace.</p>
 <p><a href="${esc(link)}" style="display:inline-block;background:#1f7a4d;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Join the team</a></p>
 <p style="color:#555">Sign in, or create an account, with this email address: <strong>${esc(email)}</strong>. The invite works once and expires on ${esc(until)}.</p>
 <p style="color:#888;font-size:13px">If the button doesn't work, copy this link: ${esc(link)}<br>If you didn't expect this, ignore this email.</p></div>`;
@@ -123,6 +134,10 @@ export async function handleInvite({ method, headers, body }, env, fetchImpl = g
   const link = origin ? `${origin}/#/invite/${inv.token}` : null;
   if (!cfg.ok || !origin) {
     return { status: 200, body: { ...saved, emailed: false, code: 'email_not_configured', missing: cfg.ok ? ['APP_URL'] : cfg.missing, invite_url: link, message: MISSING_EMAIL_MESSAGE } };
+  }
+  if (cfg.allow.length && !cfg.allow.includes(String(inv.email).toLowerCase())) {
+    return { status: 200, body: { ...saved, emailed: false, code: 'email_test_mode', invite_url: link,
+      message: 'Invitation saved, but no email was sent: email is in test mode (only test addresses get emails until sending to everyone is switched on). ' + IN_APP } };
   }
   const sent = await sendEmail(cfg, { to: inv.email, ...inviteEmail({ inviter: inv.inviter_name, team: inv.team_name, link, email: inv.email, expiresAt: inv.expires_at }) }, fetchImpl);
   if (!sent.ok) {

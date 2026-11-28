@@ -36,7 +36,7 @@ async function fakeFetch(url, init) {
     return new Response(JSON.stringify({ message: e.message, code: e.code }), { status: pt ? +pt[1] : e.code === '42501' ? 403 : 400 });
   }
 }
-const ENV = { RESEND_API_KEY: 're_test_key', INVITE_FROM_EMAIL: 'Dashboard <invites@example.test>', APP_URL: 'https://app.example.test', SUPABASE_URL: 'https://x.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_x' };
+const ENV = { RESEND_API_KEY: 're_test_key', INVITE_EMAIL_LIVE: 'true', INVITE_FROM_EMAIL: 'Dashboard <invites@example.test>', APP_URL: 'https://app.example.test', SUPABASE_URL: 'https://x.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_x' };
 const post = (as, body, env = ENV) => handleInvite({ method: 'POST', headers: { authorization: 'Bearer tok-' + as + '-0000000000' }, body: JSON.stringify(body) }, env, fakeFetch);
 const tokenFromMail = (mail) => /#\/invite\/([a-f0-9]{64})/.exec(mail.text)[1];
 
@@ -67,7 +67,7 @@ test('no email provider: the invitation is saved, the answer says clearly that n
     assert.deepEqual([r.body.saved, r.body.emailed, r.body.sent, r.body.code], [true, false, undefined, 'email_not_configured']);
     assert.match(r.body.message, /no email was sent/);
     assert.match(r.body.invite_url, /#\/invite\/[a-f0-9]{64}$/);
-    assert.deepEqual(r.body.missing, ['RESEND_API_KEY', 'INVITE_FROM_EMAIL']);
+    assert.deepEqual(r.body.missing, ['RESEND_API_KEY']);
   }
   assert.deepEqual(reg.body.message, unreg.body.message, 'nothing reveals which address has an account');
   assert.deepEqual(Object.keys(reg.body).sort(), Object.keys(unreg.body).sort());
